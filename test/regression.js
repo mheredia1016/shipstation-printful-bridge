@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {verifyMatchedSyncVariantArtwork,createOrder} from '../src/printful.js';
+import {draftImageUrl} from '../src/draft-image.js';
+const config={printfulMode:'live'};
+let file={id:1077676419,type:'front_large',status:'ok',visible:true,filename:'aew1950_black_tee.png'};
+let variant={id:5528794937,synced:true,availability_status:'active',sku:'aew1950-black-tee-L',files:[file]};
+let last;
+globalThis.fetch=async (url,opts)=>{last=url;return new Response(JSON.stringify({code:200,result:url.includes('/store/products/')?{sync_variants:[variant]}:{id:1}}));};
+const automatic={productId:477087782,syncVariantId:variant.id,matchedSku:'aew6202',matchedBy:'old_sku',color:'Black'};
+assert.equal((await verifyMatchedSyncVariantArtwork(automatic,['aew6202'],config)).fileId,file.id);
+file.filename='aew9999_black_tee.png';assert.equal(await verifyMatchedSyncVariantArtwork({...automatic,productId:++automatic.productId},['aew6202'],config),null);
+file.filename='aew1950_black_tee.png';file.status='failed';assert.equal(await verifyMatchedSyncVariantArtwork({...automatic,productId:++automatic.productId},['aew6202'],config),null);
+await createOrder({items:[{sync_variant_id:1},{variant_id:2,files:[{url:'https://example.com/a.png'}]}]},config);assert.ok(last.endsWith('confirm=false'));
+await createOrder({items:[{sync_variant_id:1}]},config);assert.ok(last.endsWith('confirm=true'));
+assert.equal(await draftImageUrl('https://cdn.shopify.com/a.png',config),'https://cdn.shopify.com/a.png');
+console.log('Regression checks passed');

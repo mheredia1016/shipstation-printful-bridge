@@ -1,3 +1,4 @@
+import { draftImageUrl } from './draft-image.js';
 import {
   getArtworkFileId,
   loadArtworkMap,
@@ -842,7 +843,7 @@ async function scanAttachedStoreArtwork(config, neededSkus = []) {
 // placements (back_large, sleeves, etc). `default` is not a preview and must
 // not be discarded. Returning sync_variant_id alone makes Printful use the
 // complete saved configuration, rather than rebuilding files individually.
-async function verifyMatchedSyncVariantArtwork(automatic, wantedSkus, config) {
+export async function verifyMatchedSyncVariantArtwork(automatic, wantedSkus, config) {
   const wanted = [...new Set(wantedSkus.map(normalizeArtworkSku).filter(Boolean))];
   if (!wanted.length || !automatic?.productId || !automatic?.syncVariantId) return null;
 
@@ -858,7 +859,7 @@ async function verifyMatchedSyncVariantArtwork(automatic, wantedSkus, config) {
   // All saved production placements must have a usable Printful file ID.
   // Never silently drop the back print or other placements.
   if (!productionFiles.length || productionFiles.some(file =>
-    !Number(file.id) || file.status !== 'ok' || file.visible === false ||
+    !Number(file.id) || file.is_temporary === true || file.temporary === true || file.status !== 'ok' || file.visible === false ||
     !(/^(default|front|back|sleeve|label|inside|outside|embroidery)/i.test(String(file.type || '')))
   )) {
     console.warn(`[SYNCED PRODUCTION CONFIG INCOMPLETE] ${automatic.matchedSku || wanted[0]} | sync_variant_id=${automatic.syncVariantId} | production_files=${productionFiles.length}`);
@@ -874,13 +875,22 @@ async function verifyMatchedSyncVariantArtwork(automatic, wantedSkus, config) {
       return new RegExp(`^${escaped}(?:\\.png|__|[-_][0-9]+(?:[-_.]|$)|[-_](?:front|back|sleeve)(?:[-_.]|$))`, 'i').test(filename);
     });
   });
-  if (!matching) {
+  // Shared artwork is accepted only from the selected variant's own SKU,
+  // with a matching SKU prefix and explicit color/garment filename tokens.
+  const variantSku = String(matchedVariant.sku || '').toLowerCase();
+  const alias = variantSku.match(/^(aew\d+)[-_]([a-z0-9]+)[-_](tee)[-_](?:xs|s|m|l|xl|2xl|3xl|4xl|5xl|6xl)$/i);
+  const shared = alias && automatic.matchedBy && productionFiles.find(file =>
+    String(file.filename || '').toLowerCase() === `${alias[1]}_${alias[2]}_${alias[3]}.png` &&
+    normalizedText(automatic.color) === normalizedText(alias[2])
+  );
+  const verified = matching || shared;
+  if (!verified) {
     console.warn(`[SYNCED PRODUCTION FILE NOT VERIFIED] ${automatic.matchedSku || wanted[0]} | sync_variant_id=${automatic.syncVariantId}`);
     return null;
   }
 
   console.log(`[SYNCED PRODUCTION CONFIG VERIFIED] ${automatic.matchedSku || wanted[0]} | sync_variant_id=${automatic.syncVariantId} | placements=${productionFiles.map(f => `${f.type}:${f.id}`).join(',')}`);
-  return { sku: automatic.matchedSku || wanted[0], fileId: Number(matching.id), placements: productionFiles.map(f => f.type) };
+  return { sku: automatic.matchedSku || wanted[0], fileId: Number(verified.id), placements: productionFiles.map(f => f.type) };
 }
 
 async function discoverArtworkFromMatchedProduct(automatic, wantedSkus, config) {
@@ -1267,13 +1277,13 @@ export async function buildPrintfulOrder(group, config) {
         if (artwork.type === 'id') {
           files.push({ id: artwork.id, type: 'default' });
         } else {
-          files.push({ url: artwork.url, type: 'default' });
+          files.push({ url: await draftImageUrl(artwork.url, config), type: 'default' });
         }
       } else if (config.printfulUseProductImageAsPrintFile) {
         if (!item.imageUrl) {
           throw new Error(`No ShipStation imageUrl found for SKU ${item.sku || '(no SKU)'}.`);
         }
-        files.push({ type: 'default', url: String(item.imageUrl).trim() });
+        files.push({ type: 'default', url: await draftImageUrl(item.imageUrl, config) });
       } else if (config.printfulCustomFileId) {
         files.push({ id: Number(config.printfulCustomFileId), type: 'default' });
       } else {
@@ -1329,7 +1339,7 @@ export async function findByExternalId(externalId, config) {
 }
 
 export async function createOrder(payload, config) {
-  const confirm = config.printfulMode === 'live' ? 'true' : 'false';
+  const confirm = config.printfulMode === 'live' && payload.items?.length > 0 && payload.items.every(item => Number(item.sync_variant_id) > 0) ? 'true' : 'false';
   const body = await request(`/orders?confirm=${confirm}`, config, {
     method: 'POST',
     body: JSON.stringify(payload)

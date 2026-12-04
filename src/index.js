@@ -1,3 +1,4 @@
+import { draftImageDir } from './draft-image.js';
 import {
   artworkMapEntries,
   loadArtworkMap,
@@ -56,6 +57,7 @@ app.use((req, res, next) => {
 
   next();
 });
+app.use('/draft-images', express.static(draftImageDir, { index: false, dotfiles: 'deny' }));
 app.use(express.static('public'));
 
 

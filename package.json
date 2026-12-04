@@ -1,6 +1,6 @@
 {
   "name": "shipstation-printful-bridge",
-  "version": "3.39.0",
+  "version": "3.40.0",
   "description": "ShipStation to Printful bridge using verified SKU artwork files with synced-product catalog variants.",
   "type": "module",
   "main": "src/index.js",
@@ -13,6 +13,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "sharp": "^0.34.5"
   }
 }

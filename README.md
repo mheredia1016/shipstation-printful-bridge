@@ -787,3 +787,9 @@ Note: this audit only sees orders still in the configured ShipStation status (`a
 ## v3.33 ShipStation partner header and shared cooldown
 
 Set `SHIPSTATION_PARTNER_KEY` to the existing ShipStation partner key used by your other integrations. It is sent as `x-partner` on every ShipStation API request, including tracking updates. All ShipStation requests share a process-wide queue. On HTTP 429, `Retry-After` or `X-Rate-Limit-Reset` (when available) establishes a shared cooldown; exhausted `X-Rate-Limit-Remaining` also triggers a wait when reset information is present. This queue is FIFO, not priority scheduling. Other Railway services/processes do not share this queue.
+
+### v3.40.0 — shared artwork and WebP drafts
+
+The selected synced variant's own `aewNNNN-color-tee-size` SKU may verify a saved `aewNNNN_color_tee.png` file when the color agrees. Existing saved placement checks remain in effect. Missing products retain the catalog draft path. Shopify CDN WebP images are downloaded and converted to PNG with sharp, then served from `/draft-images/` using content-hashed filenames. Set `DRAFT_IMAGE_BASE_URL` to the bridge's public HTTPS URL if `RAILWAY_PUBLIC_DOMAIN` is unavailable. `DRAFT_IMAGE_DIR` defaults to `/data/draft-images`; keep it on the existing persistent volume. The route is public so Printful can fetch the image; it serves only converted product images, not customer data. Orders containing custom catalog items are always created unconfirmed, including in live mode. Review draft artwork manually before confirming. Existing duplicate checks remain unchanged.
+
+Run `node test/regression.js` for mocked artwork and confirmation checks. Actual WebP conversion requires npm install and a reachable public deployment.
