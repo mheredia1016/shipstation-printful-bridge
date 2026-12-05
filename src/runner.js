@@ -157,7 +157,7 @@ export async function runImport(config, options = {}) {
           const unresolved = candidateGroups.filter(group => {
             const existing = state.orders?.[group.orderNumber];
             return !existing ||
-              !['submitted', 'shipped'].includes(String(existing.status || ''));
+              (!['submitted', 'shipped'].includes(String(existing.status || '')) && !(Date.parse(existing.retryAfter || '') > Date.now()));
           });
           return unresolved.length >= batchSize;
         }
@@ -166,7 +166,7 @@ export async function runImport(config, options = {}) {
       const newestGroups = groupOrders(newestOrders).filter(group => {
         const existing = state.orders?.[group.orderNumber];
         return !existing ||
-          !['submitted', 'shipped'].includes(String(existing.status || ''));
+          (!['submitted', 'shipped'].includes(String(existing.status || '')) && !(Date.parse(existing.retryAfter || '') > Date.now()));
       }).slice(0, batchSize);
       const newestSelectedNumbers = new Set(
         newestGroups.map(group => group.orderNumber)
@@ -207,7 +207,7 @@ export async function runImport(config, options = {}) {
         const unresolvedBacklog = backlogGroups.filter(group => {
           const existing = state.orders?.[group.orderNumber];
           return !existing ||
-            !['submitted', 'shipped'].includes(String(existing.status || ''));
+            (!['submitted', 'shipped'].includes(String(existing.status || '')) && !(Date.parse(existing.retryAfter || '') > Date.now()));
         });
         const selectedBacklog = unresolvedBacklog.slice(0, backlogBatchSize);
         const selectedNumbers = new Set(selectedBacklog.map(group => group.orderNumber));
@@ -339,7 +339,7 @@ export async function runImport(config, options = {}) {
           const existing = state.orders?.[group.orderNumber];
           const stateResolved = existing && ['submitted', 'shipped'].includes(String(existing.status || ''));
           const ledgerResolved = Boolean(resolved30Day?.[group.orderNumber]);
-          return !stateResolved && !ledgerResolved;
+          return !stateResolved && !ledgerResolved && !(Date.parse(existing?.retryAfter || '') > Date.now());
         });
         const ledgerResolvedVisible = reconcileGroups.length - unresolved30Day.length;
         if (ledgerResolvedVisible > 0) {
@@ -416,7 +416,7 @@ export async function runImport(config, options = {}) {
       const unresolved = groups.filter(group => {
         const existing = state.orders?.[group.orderNumber];
         return !existing ||
-          !['submitted', 'shipped'].includes(String(existing.status || ''));
+          (!['submitted', 'shipped'].includes(String(existing.status || '')) && !(Date.parse(existing.retryAfter || '') > Date.now()));
       });
 
       // v3.31: historical recovery gets first claim on its own batch. An order
@@ -463,6 +463,12 @@ export async function runImport(config, options = {}) {
           status: existing.status,
           printfulOrderId: existing.printfulOrderId
         });
+        continue;
+      }
+
+      if (!requestedOrderNumber && existing?.retryAfter && Date.parse(existing.retryAfter) > Date.now()) {
+        output.skipped += 1;
+        output.orders.push({orderNumber: group.orderNumber, status: "mapping_review", error: existing.error});
         continue;
       }
 
@@ -543,8 +549,7 @@ export async function runImport(config, options = {}) {
         const allItemsSynced =
           items.length > 0 &&
           items.every(item =>
-            Number(item.sync_variant_id) > 0 ||
-            item._bridgeProductionReady === true
+            Number(item.sync_variant_id) > 0
           );
 
         let autoConfirmed = false;
@@ -654,6 +659,7 @@ export async function runImport(config, options = {}) {
           orderNumber: group.orderNumber,
           shipstationOrderIds: group.shipstationOrderIds,
           error: error.message,
+          retryAfter: /^(No catalog variant found|No size found|SYNCED_ARTWORK_REQUIRED:)/.test(String(error.message)) ? new Date(Date.now() + 6 * 3600000).toISOString() : null,
           updatedAt: new Date().toISOString()
         };
         await saveState(config.stateFile, state);

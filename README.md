@@ -793,3 +793,11 @@ Set `SHIPSTATION_PARTNER_KEY` to the existing ShipStation partner key used by yo
 The selected synced variant's own `aewNNNN-color-tee-size` SKU may verify a saved `aewNNNN_color_tee.png` file when the color agrees. Existing saved placement checks remain in effect. Missing products retain the catalog draft path. Shopify CDN WebP images are downloaded and converted to PNG with sharp, then served from `/draft-images/` using content-hashed filenames. Set `DRAFT_IMAGE_BASE_URL` to the bridge's public HTTPS URL if `RAILWAY_PUBLIC_DOMAIN` is unavailable. `DRAFT_IMAGE_DIR` defaults to `/data/draft-images`; keep it on the existing persistent volume. The route is public so Printful can fetch the image; it serves only converted product images, not customer data. Orders containing custom catalog items are always created unconfirmed, including in live mode. Review draft artwork manually before confirming. Existing duplicate checks remain unchanged.
 
 Run `node test/regression.js` for mocked artwork and confirmation checks. Actual WebP conversion requires npm install and a reachable public deployment.
+
+### v3.41.0 — youth size matching and draft safety
+- Normalize X-SMALL/XS and extended size aliases before matching.
+- Youth titles use catalog 732 for catalog lookup/fallback; other titles retain configured catalog. Cache catalogs separately.
+- Catalog fallback orders remain drafts; automatic confirmation requires synced variant IDs for every item.
+- Deterministic mapping/artwork errors cool down for six hours; explicit single-order import bypasses cooldown. Errors are not marked submitted.
+- Existing artwork verification, routing and duplicate guards retained.
+- Run `node test/regression.js` for mocked regression checks.

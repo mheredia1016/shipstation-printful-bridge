@@ -14,3 +14,18 @@ await createOrder({items:[{sync_variant_id:1},{variant_id:2,files:[{url:'https:/
 await createOrder({items:[{sync_variant_id:1}]},config);assert.ok(last.endsWith('confirm=true'));
 assert.equal(await draftImageUrl('https://cdn.shopify.com/a.png',config),'https://cdn.shopify.com/a.png');
 console.log('Regression checks passed');
+const {normalizeSize,resolveCatalogVariantId}=await import('../src/printful.js');
+for(const [input,expected] of [['X-SMALL','XS'],['Extra Small','XS'],['XX-LARGE','2XL'],['XXL','2XL'],['XXXXXX-LARGE','6XL']]) assert.equal(normalizeSize(input),expected);
+let catalogCalls=[];
+globalThis.fetch=async (url)=>{catalogCalls.push(String(url));const youth=String(url).endsWith('/732');return new Response(JSON.stringify({code:200,result:{variants:[{id:youth?18685:123,size:'XS',color:'Black'}]}}));};
+const item={name:'The New Level Youth T-Shirt',options:[{name:'Size',value:'X-SMALL'},{name:'Color',value:'Black'}]};
+const cfg={printfulCustomProductId:'438'};
+assert.equal(await resolveCatalogVariantId(item,cfg),18685);
+assert.equal(await resolveCatalogVariantId({...item,name:'Adult T-Shirt'},cfg),123);
+assert.equal(await resolveCatalogVariantId(item,cfg),18685);
+assert.equal(catalogCalls.length,2);
+console.log('Size and separate catalog cache checks passed');
+const {resolveSyncedVariantFromProduct}=await import('../src/printful.js');
+const matched=await resolveSyncedVariantFromProduct(item,{sync_product:{id:10,name:'aew6183 | The New Level Youth T-Shirt'},sync_variants:[{id:11,variant_id:18685,name:'aew6183 | The New Level Youth T-Shirt / XS'},{id:12,variant_id:18686,name:'aew6183 | The New Level Youth T-Shirt / S'}]},cfg);
+assert.equal(matched.syncVariantId,11);
+console.log('Youth size-only synced variant match passed');

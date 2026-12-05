@@ -138,15 +138,21 @@ async function request(path, config, options = {}) {
 }
 
 
-let catalogVariantCache = null;
+const catalogVariantCache = new Map();
 
-function normalizeSize(value) {
+export function catalogProductIdForItem(item, config) {
+  return /\byouth\b/i.test(String(item.name || "")) ? "732" : String(config.printfulCustomProductId);
+}
+
+export function normalizeSize(value) {
   const raw = String(value || '')
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, '');
+    .replace(/[\s_-]+/g, '');
 
   const aliases = {
+    xsmall: 'XS', xs: 'XS', extrasmall: 'XS',
+    xxsmall: 'XXS', xxs: 'XXS',
     small: 'S',
     s: 'S',
     medium: 'M',
@@ -167,17 +173,18 @@ function normalizeSize(value) {
     '4xl': '4XL',
     'xxxxx-large': '5XL',
     xxxxxlarge: '5XL',
-    '5xl': '5XL'
+    '5xl': '5XL', xxl: '2XL', xxxl: '3XL', xxxxl: '4XL', xxxxxl: '5XL', xxxxxxl: '6XL', xxxxxxlarge: '6XL', '6xl': '6XL'
   };
 
   return aliases[raw] || String(value || '').trim().toUpperCase();
 }
 
-async function getCatalogVariants(config) {
-  if (catalogVariantCache) return catalogVariantCache;
+async function getCatalogVariants(config, productId = config.printfulCustomProductId) {
+  const key = String(productId);
+  if (catalogVariantCache.has(key)) return catalogVariantCache.get(key);
 
   const body = await request(
-    `/products/${encodeURIComponent(config.printfulCustomProductId)}`,
+    `/products/${encodeURIComponent(productId)}`,
     config
   );
 
@@ -186,15 +193,16 @@ async function getCatalogVariants(config) {
 
   if (!variants.length) {
     throw new Error(
-      `No catalog variants returned for Printful product ${config.printfulCustomProductId}.`
+      `No catalog variants returned for Printful product ${productId}.`
     );
   }
 
-  catalogVariantCache = variants;
+  catalogVariantCache.set(key, variants);
   return variants;
 }
 
-async function resolveCatalogVariantId(item, config) {
+export async function resolveCatalogVariantId(item, config) {
+  const productId = catalogProductIdForItem(item, config);
   const orderedSize = normalizeSize(
     getOption(item, ['size', 'size property'])
   );
@@ -206,7 +214,7 @@ async function resolveCatalogVariantId(item, config) {
   ).trim();
 
   if (!orderedSize) {
-    if (config.printfulCustomCatalogVariantId) {
+    if (productId !== "732" && config.printfulCustomCatalogVariantId) {
       return Number(config.printfulCustomCatalogVariantId);
     }
 
@@ -215,7 +223,7 @@ async function resolveCatalogVariantId(item, config) {
     );
   }
 
-  const variants = await getCatalogVariants(config);
+  const variants = await getCatalogVariants(config, productId);
   const wantedColor = orderedColor.toLowerCase();
 
   let match = variants.find(variant => {
@@ -241,7 +249,7 @@ async function resolveCatalogVariantId(item, config) {
   if (!match) {
     throw new Error(
       `No catalog variant found for ${orderedColor} / ${orderedSize} ` +
-      `on Printful product ${config.printfulCustomProductId} ` +
+      `on Printful product ${productId} ` +
       `(SKU ${item.sku || '(no SKU)'}).`
     );
   }
@@ -450,7 +458,7 @@ function descriptorHasSize(descriptor, orderedSize) {
   return tokens.includes(size);
 }
 
-async function resolveSyncedVariantFromProduct(item, product, config) {
+export async function resolveSyncedVariantFromProduct(item, product, config) {
   const productName = String(product?.sync_product?.name || product?.name || '(unnamed product)');
   const syncVariants = Array.isArray(product.sync_variants) ? product.sync_variants : [];
 
@@ -566,7 +574,7 @@ async function resolveSyncedVariantFromProduct(item, product, config) {
 
   // Compatibility fallback for the existing Gildan blank configuration.
   if (!match) {
-    const catalogVariants = await getCatalogVariants(config);
+    const catalogVariants = await getCatalogVariants(config, catalogProductIdForItem(item, config));
     const catalogById = new Map(
       catalogVariants.map(variant => [Number(variant.id), variant])
     );
@@ -692,7 +700,7 @@ async function resolveSyncedStoreVariant(item, config) {
 
   // The sync variant points to a Printful catalog variant_id. Reuse the
   // existing catalog data to identify the exact Black/size variant.
-  const catalogVariants = await getCatalogVariants(config);
+  const catalogVariants = await getCatalogVariants(config, catalogProductIdForItem(item, config));
   const catalogById = new Map(
     catalogVariants.map(variant => [Number(variant.id), variant])
   );
