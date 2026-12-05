@@ -801,3 +801,9 @@ Run `node test/regression.js` for mocked artwork and confirmation checks. Actual
 - Deterministic mapping/artwork errors cool down for six hours; explicit single-order import bypasses cooldown. Errors are not marked submitted.
 - Existing artwork verification, routing and duplicate guards retained.
 - Run `node test/regression.js` for mocked regression checks.
+
+### v3.42.0 — artwork review drafts
+When an automatically matched synced variant fails saved artwork verification, preserve its sync_variant_id and quantity without supplying replacement files. One such item blocks confirmation of the entire order, both on creation and on the runner's separate confirmation path (including canceled-order replacements). Successful imports retain the normal duplicate guard and record artworkReviewRequired. Printful must still accept the draft; invalid addresses or rejected payloads remain errors. Review the artwork manually before confirming. No new environment variables.
+
+### v3.43.0 — address review drafts
+A recipient/address validation HTTP 400/422 during confirmed creation triggers an external-ID lookup and, if absent, a retry with the identical payload and confirm=false. The runner blocks its secondary automatic confirmation for address-review orders and records addressReviewRequired in state. Address validation errors during separate confirmation also leave the existing order for review. If Printful rejects draft creation, the import remains failed; no address is fabricated or removed. Already-draft requests are not repeated with identical data.

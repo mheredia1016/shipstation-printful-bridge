@@ -8,6 +8,10 @@ import {
 } from './shipstation.js';
 import {
   buildPrintfulOrder,
+  requiresArtworkReview,
+  requiresAddressReview,
+  isAddressValidationError,
+  canAutoConfirm,
   createOrder,
   confirmOrder,
   findByExternalId,
@@ -552,11 +556,17 @@ export async function runImport(config, options = {}) {
             Number(item.sync_variant_id) > 0
           );
 
+        const artworkReview = requiresArtworkReview(payload);
+        let addressReview = requiresAddressReview(printfulOrder);
         let autoConfirmed = false;
         let autoConfirmSkippedReason = null;
 
         if (config.printfulAutoConfirmSynced) {
-          if (!allItemsSynced) {
+          if (addressReview) {
+            autoConfirmSkippedReason = 'address_review_required';
+          } else if (artworkReview) {
+            autoConfirmSkippedReason = 'artwork_review_required';
+          } else if (!canAutoConfirm(payload)) {
             autoConfirmSkippedReason = 'one_or_more_items_not_synced';
             console.log(
               `[AUTO CONFIRM SKIP] ${group.orderNumber} | ` +
@@ -592,8 +602,14 @@ export async function runImport(config, options = {}) {
                 `(synced variant or verified catalog variant + artwork); ` +
                 `confirming Printful order ${printfulOrder.id}.`
               );
-              printfulOrder = await confirmOrder(printfulOrder.id, config);
-              autoConfirmed = true;
+              try {
+                printfulOrder = await confirmOrder(printfulOrder.id, config);
+                autoConfirmed = true;
+              } catch (error) {
+                if (!isAddressValidationError(error)) throw error;
+                addressReview = true;
+                autoConfirmSkippedReason = 'address_review_required';
+              }
             } else {
               autoConfirmSkippedReason = `status_${currentStatus || 'unknown'}`;
               console.log(
@@ -602,6 +618,16 @@ export async function runImport(config, options = {}) {
               );
             }
           }
+        }
+
+        if (artworkReview) {
+          autoConfirmSkippedReason = 'artwork_review_required';
+          console.warn(`[ARTWORK REVIEW REQUIRED] ${group.orderNumber} | Printful status=${printfulOrder.status || 'unknown'}; automatic confirmation blocked.`);
+        }
+
+        if (addressReview) {
+          autoConfirmSkippedReason = 'address_review_required';
+          console.warn(`[ADDRESS REVIEW REQUIRED] ${group.orderNumber} | Printful status=${printfulOrder.status || 'unknown'}; automatic confirmation blocked.`);
         }
 
         state.orders[stateKey] = {
@@ -613,6 +639,8 @@ export async function runImport(config, options = {}) {
           replacedCanceledPrintfulOrderId: duplicateWasCanceled ? existingPrintful?.id : null,
           submittedAt: new Date().toISOString(),
           allItemsSynced,
+          artworkReviewRequired: artworkReview,
+          addressReviewRequired: addressReview,
           autoConfirmed,
           autoConfirmSkippedReason,
           printfulStatus: printfulOrder.status || null,
@@ -643,6 +671,8 @@ export async function runImport(config, options = {}) {
           printfulOrderId: printfulOrder.id,
           printfulStatus: printfulOrder.status || null,
           allItemsSynced,
+          artworkReviewRequired: artworkReview,
+          addressReviewRequired: addressReview,
           autoConfirmed,
           autoConfirmSkippedReason,
           shipstationOrderIds: group.shipstationOrderIds
@@ -723,6 +753,7 @@ export async function reprocessOneOrder(orderNumber, config) {
     printfulExternalId: payload.external_id,
     submittedAt: state.orders[group.orderNumber]?.submittedAt || new Date().toISOString(),
     reprocessedAt: new Date().toISOString(),
+    artworkReviewRequired: requiresArtworkReview(payload),
     shipments: state.orders[group.orderNumber]?.shipments || {}
   };
   await saveState(config.stateFile, state);

@@ -1204,21 +1204,16 @@ export async function buildPrintfulOrder(group, config) {
             };
           }
 
-          // A synced product exists but its saved production configuration
-          // cannot be verified. Do not create a catalog item with a default
-          // placement: it can change the scale/position and reach fulfillment.
-          throw new Error(
-            `SYNCED_ARTWORK_REQUIRED: ${oldSku || currentSku || '(no SKU)'} ` +
-            `matched ${automatic.productName} (${automatic.color} / ${automatic.size}), ` +
-            `but the selected synced variant ${automatic.syncVariantId} has no ` +
-            `verified saved production file matching the SKU. ` +
-            `Order creation stopped; refusing catalog/default placement fallback.`
-          );
+          // Keep the exact synced variant, but block confirmation of the whole order.
+          console.warn(`[ARTWORK REVIEW REQUIRED] ${originalOrderNumber} | ${oldSku || currentSku} | sync_variant_id=${automatic.syncVariantId}`);
+          return {
+            external_id: itemReference(item, index),
+            sync_variant_id: automatic.syncVariantId,
+            quantity: Math.max(1, Number(item.quantity || 1)),
+            [artworkReviewRequired]: true
+          };
         }
       } catch (error) {
-        if (String(error.message || '').startsWith('SYNCED_ARTWORK_REQUIRED:')) {
-          throw error;
-        }
         if (!config.printfulSyncedProductFallback) throw error;
         console.warn(
           `[SYNCED PRODUCT AUTO FALLBACK] ${originalOrderNumber} | ` +
@@ -1346,13 +1341,43 @@ export async function findByExternalId(externalId, config) {
   }
 }
 
+// Symbol metadata stays local: JSON.stringify never sends it to Printful.
+const artworkReviewRequired = Symbol('artworkReviewRequired');
+export function requiresArtworkReview(payload) {
+  return Boolean(payload.items?.some(item => item[artworkReviewRequired] === true));
+}
+export function canAutoConfirm(payload) {
+  return !requiresArtworkReview(payload) && payload.items?.length > 0 && payload.items.every(item => Number(item.sync_variant_id) > 0);
+}
+const addressReviewRequired = Symbol('addressReviewRequired');
+export function requiresAddressReview(order) {
+  return order?.[addressReviewRequired] === true;
+}
+export function isAddressValidationError(error) {
+  const message = String(error?.message || error);
+  return /^Printful (400|422):/.test(message) &&
+    /(?:recipient|shipping address|address line|postal code|zip code)/i.test(message) &&
+    /(?:invalid|blank|required|missing|not valid|cannot|too long|must|incorrect)/i.test(message);
+}
 export async function createOrder(payload, config) {
-  const confirm = config.printfulMode === 'live' && payload.items?.length > 0 && payload.items.every(item => Number(item.sync_variant_id) > 0) ? 'true' : 'false';
-  const body = await request(`/orders?confirm=${confirm}`, config, {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  });
-  return body.result || body;
+  const confirm = config.printfulMode === 'live' && canAutoConfirm(payload) ? 'true' : 'false';
+  const submit = async flag => {
+    const body = await request(`/orders?confirm=${flag}`, config, {
+      method: 'POST', body: JSON.stringify(payload)
+    });
+    return body.result || body;
+  };
+  try {
+    return await submit(confirm);
+  } catch (error) {
+    if (confirm !== 'true' || !isAddressValidationError(error)) throw error;
+    // A validation failure may have left an order behind. Reuse it, never duplicate it.
+    const existing = await findByExternalId(payload.external_id, config);
+    const order = existing || await submit('false');
+    if (!order?.id) throw new Error('Address review fallback returned no Printful order ID');
+    order[addressReviewRequired] = true;
+    return order;
+  }
 }
 
 export async function confirmOrder(orderIdOrExternalId, config) {

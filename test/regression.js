@@ -29,3 +29,27 @@ const {resolveSyncedVariantFromProduct}=await import('../src/printful.js');
 const matched=await resolveSyncedVariantFromProduct(item,{sync_product:{id:10,name:'aew6183 | The New Level Youth T-Shirt'},sync_variants:[{id:11,variant_id:18685,name:'aew6183 | The New Level Youth T-Shirt / XS'},{id:12,variant_id:18686,name:'aew6183 | The New Level Youth T-Shirt / S'}]},cfg);
 assert.equal(matched.syncVariantId,11);
 console.log('Youth size-only synced variant match passed');
+const {buildPrintfulOrder,requiresArtworkReview,canAutoConfirm,updateDraftOrder}=await import('../src/printful.js');
+const reviewVariant={id:5666351514,variant_id:123,synced:true,availability_status:'active',name:'Black / 4XL',files:[{id:42,type:'front',status:'ok',filename:'unverified.png'}]};
+const goodVariant={...reviewVariant,id:5666351515,name:'Black / XL',files:[{id:43,type:'front',status:'ok',filename:'aew4551.png'}]};
+let posted;
+globalThis.fetch=async (url,opts)=>{last=String(url); if(opts?.body) posted=JSON.parse(opts.body); const result=last.includes('/sync/products?')?[{id:987654,name:'aew4551 | Beast Mortos'}]:last.includes('/store/products/')?{sync_product:{id:987654,name:'aew4551 | Beast Mortos'},sync_variants:[reviewVariant,goodVariant]}:{id:1,status:'draft'};return new Response(JSON.stringify({code:200,result}));};
+const makeItem=size=>({sku:'aew4551',name:'Beast Mortos T-Shirt',quantity:2,options:[{name:'Size',value:size},{name:'Color',value:'Black'}]});
+const group={orderNumber:'AEW219865',shipstationOrderIds:[1],orders:[{items:[makeItem('4XL'),makeItem('XL')]}]};
+const payload=await buildPrintfulOrder(group,config);
+assert.equal(payload.items.length,2);assert.equal(payload.items[0].sync_variant_id,5666351514);assert.equal(payload.items[1].sync_variant_id,5666351515);assert.equal(requiresArtworkReview(payload),true);assert.equal(canAutoConfirm(payload),false);
+await createOrder({...payload,external_id:'replacement'},config);assert.ok(last.endsWith('confirm=false'));assert.deepEqual(posted.items,JSON.parse(JSON.stringify(payload.items)));assert.equal(posted.items[0].files,undefined);
+await updateDraftOrder('1',payload,config);assert.ok(last.endsWith('confirm=false'));
+const verified=await buildPrintfulOrder({...group,orders:[{items:[makeItem('XL')]}]},config);assert.equal(canAutoConfirm(verified),true);await createOrder(verified,config);assert.ok(last.endsWith('confirm=true'));
+console.log('Artwork review mixed-order, replacement, draft update and verified order checks passed');
+const {requiresAddressReview,isAddressValidationError}=await import('../src/printful.js');
+const addressPayload={external_id:'AEW199383',recipient:{address1:'123 Main St',address2:'Unit B'},items:[{sync_variant_id:1,quantity:2}]};
+for(const message of ['Recipient: Address line 1 cannot be blank.','Recipient: Address line 2 (optional) is invalid.']) {
+ let calls=[];
+ globalThis.fetch=async(url,opts)=>{calls.push([String(url),opts.method,opts.body]);const status=String(url).endsWith('confirm=true')?400:String(url).includes('/orders/@')?404:200;return new Response(JSON.stringify(status===200?{code:200,result:{id:99,status:'draft'}}:{code:status,result:message}),{status});};
+ const order=await createOrder(addressPayload,config);assert.equal(requiresAddressReview(order),true);assert.equal(calls.length,3);assert.ok(calls[2][0].endsWith('confirm=false'));assert.equal(calls[0][2],calls[2][2]);
+}
+assert.equal(isAddressValidationError(new Error('Printful 400: invalid artwork')),false);
+globalThis.fetch=async(url)=>{const status=String(url).includes('/orders/@')?404:400;return new Response(JSON.stringify({code:status,result:'Recipient: Address line 1 cannot be blank.'}),{status});};
+await assert.rejects(createOrder(addressPayload,config),/Address line 1/);
+console.log('Address fallback, unchanged payload and rejected draft checks passed');
